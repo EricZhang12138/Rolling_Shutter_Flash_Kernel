@@ -32,7 +32,7 @@ MODULE_PARM_DESC(flash_duration_ns, "Duration of LED Flash (ns)");
 
 
 // Internal Variables 
-static unsigned int irq_number;
+static int irq_number;
 static struct hrtimer sync_timer;
 static ktime_t ktime_delay;
 

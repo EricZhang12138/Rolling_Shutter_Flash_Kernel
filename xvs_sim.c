@@ -23,10 +23,13 @@ static ktime_t interval;
 static bool level = 0;
 
 enum hrtimer_restart sim_timer_callback(struct hrtimer *timer){
+    u64 now = ktime_get_ns();
     level = !level;
     gpio_set_value(SIM_GPIO, level);
 
     hrtimer_forward_now(timer, interval); // schedule the next timer's expiration time. Essential for periodic timers
+    trace_printk("XVS_Fire_Time: %llu\n ", now);
+
     return HRTIMER_RESTART;
 }
 
@@ -59,8 +62,6 @@ static int __init sim_init(void){
 
     return 0;
 }
-
-
 
 
 static void __exit sim_exit(void){
