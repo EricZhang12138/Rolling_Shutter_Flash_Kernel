@@ -1,0 +1,1 @@
+cmd_/home/radxa/Documents/rolling_shutter_LED/Module.symvers :=  sed 's/ko$$/o/'  /home/radxa/Documents/rolling_shutter_LED/modules.order | scripts/mod/modpost -m -a    -o /home/radxa/Documents/rolling_shutter_LED/Module.symvers -e -i Module.symvers -T - 
