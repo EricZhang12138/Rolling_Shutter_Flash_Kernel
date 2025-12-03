@@ -1,1 +1,0 @@
-cmd_/home/radxa/Documents/rolling_shutter_LED/rolling_shutter.ko := ld -r -EL  -maarch64elf -z noexecstack --no-warn-rwx-segments --build-id=sha1  -T scripts/module.lds -o /home/radxa/Documents/rolling_shutter_LED/rolling_shutter.ko /home/radxa/Documents/rolling_shutter_LED/rolling_shutter.o /home/radxa/Documents/rolling_shutter_LED/rolling_shutter.mod.o;  true
