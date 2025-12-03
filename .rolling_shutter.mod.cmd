@@ -1,1 +1,0 @@
-cmd_/home/radxa/Documents/rolling_shutter_LED/rolling_shutter.mod := printf '%s\n'   rolling_shutter.o | awk '!x[$$0]++ { print("/home/radxa/Documents/rolling_shutter_LED/"$$0) }' > /home/radxa/Documents/rolling_shutter_LED/rolling_shutter.mod
