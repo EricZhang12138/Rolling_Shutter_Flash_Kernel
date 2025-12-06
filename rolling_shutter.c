@@ -5,131 +5,278 @@
 #include <linux/interrupt.h>
 #include <linux/hrtimer.h>
 #include <linux/ktime.h> 
-#include <linux/delay.h>
-
+#include <linux/pwm.h>
+#include <linux/platform_device.h>
+#include <linux/of.h>
+#include <linux/slab.h>
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Rolling Shutter Eric");
-MODULE_DESCRIPTION("High Precision LED Sync for Rolling Shutter Camera");
+MODULE_DESCRIPTION("PWM Sequenced LED Sync for Rolling Shutter Camera");
 
 // Configuration Parameters
-// default values taken from the C++ code
-static uint XVS_GPIO = 62;
+
+static uint XVS_GPIO = 22; // Default, can be overridden
 module_param(XVS_GPIO, uint, 0444);
 MODULE_PARM_DESC(XVS_GPIO, "GPIO Number for XVS Input");
 
-static uint LED_GPIO = 63;
-module_param(LED_GPIO, uint, 0444);
-MODULE_PARM_DESC(LED_GPIO, "GPIO number for LED Output");
-
-static ulong trigger_wait_ns = 32288300; //T1+T2
+// Delays
+static ulong trigger_wait_ns = 32288300; 
 module_param(trigger_wait_ns, ulong, 0644);
-MODULE_PARM_DESC(trigger_wait_ns, "Delay from XVS to Flash (ns)");
+MODULE_PARM_DESC(trigger_wait_ns, "Delay from XVS to Flash Start (ns)");
 
-static ulong flash_duration_ns = 500000;
+static ulong flash_duration_ns = 1000000; // 1ms default
 module_param(flash_duration_ns, ulong, 0644);
 MODULE_PARM_DESC(flash_duration_ns, "Duration of LED Flash (ns)");
 
+// Intensity Control
+// Period is 20,000ns (50kHz)
 
-// Internal Variables 
-static int irq_number;
-static struct hrtimer sync_timer;
-static ktime_t ktime_delay;
+static uint intensity_red = 10000; 
+module_param(intensity_red, uint, 0644);
+MODULE_PARM_DESC(intensity_red, "Red LED On-Time (ns) per 50kHz cycle");
+
+static uint intensity_ir = 10000; 
+module_param(intensity_ir, uint, 0644);
+MODULE_PARM_DESC(intensity_ir, "IR LED On-Time (ns) per 50kHz cycle");
 
 
-// Timer Callback ***
-enum hrtimer_restart timer_callback(struct hrtimer *timer){
-    //turn on LED
-    gpio_set_value(LED_GPIO, 1);
+// GPIO Pins 
+#define GPIO_720_850_SEL 40  // 0=850nm, 1=720nm
+#define GPIO_BANK_N      35  // North
+#define GPIO_BANK_E      33  // East
+#define GPIO_BANK_S      31  // South
+#define GPIO_BANK_W      29  // West
+
+// PWM Period for 50kHz
+#define PWM_PERIOD_NS 20000 
+
+// Sequence Definition
+enum led_type { TYPE_RED, TYPE_IR };
+enum direction { DIR_NONE, DIR_N, DIR_E, DIR_S, DIR_W };
+
+struct sequence_step {
+    enum led_type type;
+    enum direction dir;
+};
+
+// The 8-step Sequence (Vein Removed)
+// 1-4. Red NESW, 5-8. IR NESW
+static const struct sequence_step capture_sequence[] = {
+    { TYPE_RED,  DIR_N },
+    { TYPE_RED,  DIR_E },
+    { TYPE_RED,  DIR_S },
+    { TYPE_RED,  DIR_W },
+    { TYPE_IR,   DIR_N },
+    { TYPE_IR,   DIR_E },
+    { TYPE_IR,   DIR_S },
+    { TYPE_IR,   DIR_W }
+};
+#define SEQ_LEN (sizeof(capture_sequence)/sizeof(struct sequence_step))
+
+// Internal State
+struct rs_data {
+    struct pwm_device *pwm_red;
+    struct pwm_device *pwm_ir;
     
+    int irq_number;
+    struct hrtimer flash_timer;
+    int seq_index;
+    bool is_flashing; // Timer state tracker
+};
 
-    ndelay(flash_duration_ns);
-    
+static struct rs_data *ctx; // Global pointer
 
-    gpio_set_value(LED_GPIO, 0);
-    
+static void set_mux_gpios(enum direction dir, int is_720nm) {
+    // Set Color Select (Pin 40): 1 = 720nm, 0 = 850nm 
+    gpio_set_value(GPIO_720_850_SEL, is_720nm);
 
-    return HRTIMER_NORESTART;
+    // Reset all banks to 0 first (Active High assumption)
+    gpio_set_value(GPIO_BANK_N, 0);
+    gpio_set_value(GPIO_BANK_E, 0);
+    gpio_set_value(GPIO_BANK_S, 0);
+    gpio_set_value(GPIO_BANK_W, 0);
+
+    // Activate specific bank
+    switch(dir) {
+        case DIR_N: gpio_set_value(GPIO_BANK_N, 1); break;
+        case DIR_E: gpio_set_value(GPIO_BANK_E, 1); break;
+        case DIR_S: gpio_set_value(GPIO_BANK_S, 1); break;
+        case DIR_W: gpio_set_value(GPIO_BANK_W, 1); break;
+        default: break;
+    }
 }
 
-// Interrupt Handler
-// triggered on XVS rising edge
-static irqreturn_t xvs_irq_handler(int irq, void *dev_id){
-    ktime_t now = ktime_get();
-    ktime_delay = ktime_set(0, trigger_wait_ns);    // two arguments, secs and nanoseconds. first argument is the number of seconds which is 0 in this case
+// Timer Callback 
+enum hrtimer_restart timer_callback(struct hrtimer *timer){
+    struct rs_data *d = ctx;
+    ktime_t interval;
 
-    //start timer
-    hrtimer_start(&sync_timer, ktime_delay, HRTIMER_MODE_REL);
+    if (!d->is_flashing) {
+        // current details
+        struct sequence_step step = capture_sequence[d->seq_index];
+        struct pwm_device *active_pwm = NULL;
+        int duty_ns = 0;
+
+        // LED gpios
+        switch(step.type) {
+            case TYPE_RED:
+                active_pwm = d->pwm_red;
+                duty_ns = intensity_red;
+                set_mux_gpios(step.dir, 1); // 720nm mode
+                break;
+            case TYPE_IR:
+                active_pwm = d->pwm_ir;
+                duty_ns = intensity_ir;
+                set_mux_gpios(step.dir, 0); // 850nm mode
+                break;
+        }
+
+        // PWM 
+        if (active_pwm) {
+            // for safety
+            if (duty_ns > PWM_PERIOD_NS) duty_ns = PWM_PERIOD_NS;
+            
+            pwm_config(active_pwm, duty_ns, PWM_PERIOD_NS);
+            pwm_enable(active_pwm);
+        }
+
+        // Schedule turn off
+        d->is_flashing = true;
+        interval = ktime_set(0, flash_duration_ns);
+        hrtimer_forward_now(timer, interval); // run this the second time and then we go to the END OF FLASH block to clean up everything
+        return HRTIMER_RESTART;
+
+    } else {
+        // END OF FLASH
+        
+        //  Disable All PWM
+        pwm_disable(d->pwm_red);
+        pwm_disable(d->pwm_ir);
+        
+        // Reset GPIOs
+        gpio_set_value(GPIO_BANK_N, 0);
+        gpio_set_value(GPIO_BANK_E, 0);
+        gpio_set_value(GPIO_BANK_S, 0);
+        gpio_set_value(GPIO_BANK_W, 0);
+
+        d->seq_index++;
+        if (d->seq_index >= SEQ_LEN) {
+            d->seq_index = 0;
+        }
+
+        d->is_flashing = false;
+        return HRTIMER_NORESTART;
+    }
+}
+
+// IRQ Handler
+static irqreturn_t xvs_irq_handler(int irq, void *dev_id){
+    ktime_t ktime_delay = ktime_set(0, trigger_wait_ns);
+    
+    // Start timer for the "Delay from XVS to Flash"
+    
+    ctx->is_flashing = false; // Force is_flashing = false so we enter the first condition in timer_callback
+    hrtimer_start(&ctx->flash_timer, ktime_delay, HRTIMER_MODE_REL);
+    
     return IRQ_HANDLED;
 }
 
+//Platform Driver Probe/Remove
 
-//  MODULE Init 
-static int __init rs_init(void){
-    int result =0;
-    printk(KERN_INFO "Rolling Shutter: Initialising...\n");
+static int rs_probe(struct platform_device *pdev) {
+    struct device *dev = &(pdev->dev);
+    int ret;
+    int gpios[] = {GPIO_720_850_SEL, GPIO_BANK_N, GPIO_BANK_E, GPIO_BANK_S, GPIO_BANK_W};
+    const char* labels[] = {"rs_sel", "rs_bank_n", "rs_bank_e", "rs_bank_s", "rs_bank_w"};
+    int i;
 
-    // 1. Request GPIOs
-    if (!gpio_is_valid(XVS_GPIO) || !gpio_is_valid(LED_GPIO)){
-        printk(KERN_ERR "Rolling Shutter: Invalid GPIO numbers.\n");
-        return -ENODEV;
+    printk(KERN_INFO "Rolling Shutter: Probing...\n");
+
+    ctx = devm_kzalloc(dev, sizeof(struct rs_data), GFP_KERNEL);
+    if (!ctx) return -ENOMEM;
+
+    // 1. Get PWMs by name (matches DTS pwm-names)
+    // Note: pwm_vein removed as per request
+    
+    ctx->pwm_red = devm_pwm_get(dev, "pwm_red");
+    if (IS_ERR(ctx->pwm_red)){ 
+        printk(KERN_ERR "Rolling Shutter: Failed to get PWM RED (Error %ld)\n", PTR_ERR(ctx->pwm_red));
+        return PTR_ERR(ctx->pwm_red);
     }
-
-    result = gpio_request(LED_GPIO, "sys_led_flash"); // when result = 0, it is a success
-    if (result){
-        printk(KERN_ERR "Rolling Shutter: Failed to request LED GPIO %d\n", LED_GPIO);
-        return result;
+    ctx->pwm_ir = devm_pwm_get(dev, "pwm_ir");
+    if (IS_ERR(ctx->pwm_ir)) {
+        printk(KERN_ERR "Rolling Shutter: Failed to get PWM IR (Error %ld)\n", PTR_ERR(ctx->pwm_ir));
+        return PTR_ERR(ctx->pwm_ir);
     }
-    gpio_direction_output(LED_GPIO, 0); // calls this only once. Sets the gpio as output and sets the start value as low. Later we use gpio_set_value
-
-    //request XVS
-    result = gpio_request(XVS_GPIO, "sys_xvs_input");
-    if (result){
-        printk(KERN_ERR "Rolling Shutter: Failed to request XVS GPIO %d\n", XVS_GPIO);
-        gpio_free(LED_GPIO);
-        return result;
+    // 2. Request GPIOs
+    
+    for(i=0; i<5; i++) {
+        if(gpio_request(gpios[i], labels[i])) {
+             printk(KERN_ERR "Rolling Shutter: Failed GPIO %d\n", gpios[i]);
+             return -EBUSY;
+        }
+        gpio_direction_output(gpios[i], 0);
+    }
+    
+    // Request XVS Input
+    if(gpio_request(XVS_GPIO, "rs_xvs")) {
+        printk(KERN_ERR "Rolling Shutter: Failed XVS GPIO %d\n", XVS_GPIO);
+        return -EBUSY;
     }
     gpio_direction_input(XVS_GPIO);
-    
-    //initialise high res timer
-    hrtimer_init(&sync_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-    sync_timer.function = &timer_callback;
-    
-    // request interrupt
-    irq_number = gpio_to_irq(XVS_GPIO);   // this irq number is only needed for interrupts. You register the interrupt function with this irq number that corresponds to the gpio pin
-    if (irq_number < 0){
-        printk(KERN_ERR "Rolling Shutter: Failed to map GPIO to IRQ\n");
-        gpio_free(LED_GPIO);
-        gpio_free(XVS_GPIO);
-        return irq_number;
+
+    // 3. Setup Timer
+    hrtimer_init(&ctx->flash_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+    ctx->flash_timer.function = &timer_callback;
+
+    // 4. Setup IRQ
+    ctx->irq_number = gpio_to_irq(XVS_GPIO);
+    ret = request_irq(ctx->irq_number, (irq_handler_t)xvs_irq_handler, 
+                      IRQF_TRIGGER_RISING, "rs_xvs_handler", NULL);
+    if (ret) {
+        printk(KERN_ERR "Rolling Shutter: Failed IRQ request\n");
+        return ret;
     }
 
-
-    // request IRQ on RISING edge (0 -> 1 transition)
-    result = request_irq(irq_number, (irq_handler_t)xvs_irq_handler, IRQF_TRIGGER_RISING, "rs_xvs_handler", NULL);
-    if (result){
-        printk(KERN_ERR "Rolling Shutter: Failed to request IRQ %d\n", result);
-        gpio_free(LED_GPIO);
-        gpio_free(XVS_GPIO);
-        return result;
-    }
-
-    printk(KERN_INFO "Rolling Shutter: Module loaded. Waiting for XVS on GPIO %d\n", XVS_GPIO);
+    printk(KERN_INFO "Rolling Shutter: Ready. Seq Length: %lu\n", SEQ_LEN);
     return 0;
-
 }
 
+static int rs_remove(struct platform_device *pdev) {
+    hrtimer_cancel(&ctx->flash_timer);
+    free_irq(ctx->irq_number, NULL);
+    
+    // Disable PWMs
+    pwm_disable(ctx->pwm_red);
+    pwm_disable(ctx->pwm_ir);
 
-static void __exit rs_exit(void){
-    //cancel timer if running
-    hrtimer_cancel(&sync_timer);
-    free_irq(irq_number, NULL);
-    gpio_set_value(LED_GPIO, 0);
-    gpio_free(LED_GPIO);
+    // Free GPIOs
+    gpio_free(GPIO_720_850_SEL);
+    gpio_free(GPIO_BANK_N);
+    gpio_free(GPIO_BANK_E);
+    gpio_free(GPIO_BANK_S);
+    gpio_free(GPIO_BANK_W);
     gpio_free(XVS_GPIO);
 
-    printk(KERN_INFO "Rolling Shutter: Module unloaded.\n");
+    printk(KERN_INFO "Rolling Shutter: Removed.\n");
+    return 0;
 }
 
-module_init(rs_init);
-module_exit(rs_exit);
+// Match the compatible string in DTS
+static const struct of_device_id rs_dt_ids[] = {
+    { .compatible = "rs,led-control", },
+    { }
+};
+MODULE_DEVICE_TABLE(of, rs_dt_ids);
+
+static struct platform_driver rs_driver = {
+    .driver = {
+        .name = "rs_led_control",
+        .of_match_table = rs_dt_ids,
+    },
+    .probe = rs_probe,
+    .remove = rs_remove,
+};
+
+module_platform_driver(rs_driver);
