@@ -53,3 +53,6 @@ Run the makefile to compile the C code into kernel modules (`.ko` files).
 
 ```bash
 make
+```
+
+### Step 3: Insert the kernel module
