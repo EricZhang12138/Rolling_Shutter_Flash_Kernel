@@ -20,10 +20,10 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **XVS Trigger** | **Input** | **Pin 22** | **45** | Connect Camera XVS here |
 | **720/850 Sel** | Output | **Pin 40** | **137** | 0 = 850nm, 1 = 720nm |
-| **Bank North** | Output | **Pin 35** | **128** | Active High |
-| **Bank East** | Output | **Pin 33** | **44** | Active High |
-| **Bank South** | Output | **Pin 31** | **41** | Active High |
-| **Bank West** | Output | **Pin 29** | **42** | Active High |
+| **Bank North** | Output | **Pin 35** | **128** | Active low |
+| **Bank East** | Output | **Pin 33** | **44** | Active low |
+| **Bank South** | Output | **Pin 31** | **41** | Active low |
+| **Bank West** | Output | **Pin 29** | **42** | Active low |
 
 ### 2. PWM Intensity Control
 
