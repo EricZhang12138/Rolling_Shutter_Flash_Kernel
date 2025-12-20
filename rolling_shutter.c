@@ -16,7 +16,7 @@ MODULE_DESCRIPTION("PWM Sequenced LED Sync for Rolling Shutter Camera");
 
 // Configuration Parameters
 
-static uint XVS_GPIO = 22; // Default, can be overridden
+static uint XVS_GPIO = 45; // Default, can be overridden
 module_param(XVS_GPIO, uint, 0444);
 MODULE_PARM_DESC(XVS_GPIO, "GPIO Number for XVS Input");
 
@@ -42,11 +42,11 @@ MODULE_PARM_DESC(intensity_ir, "IR LED On-Time (ns) per 50kHz cycle");
 
 
 // GPIO Pins 
-#define GPIO_720_850_SEL 40  // 0=850nm, 1=720nm
-#define GPIO_BANK_N      35  // North
-#define GPIO_BANK_E      33  // East
-#define GPIO_BANK_S      31  // South
-#define GPIO_BANK_W      29  // West
+#define GPIO_720_850_SEL 137  // 0=850nm, 1=720nm
+#define GPIO_BANK_N      128  // North
+#define GPIO_BANK_E      44  // East
+#define GPIO_BANK_S      41  // South
+#define GPIO_BANK_W      42  // West
 
 // PWM Period for 50kHz
 #define PWM_PERIOD_NS 20000 

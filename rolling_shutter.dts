@@ -1,0 +1,55 @@
+/dts-v1/;
+/plugin/;
+
+/* * Device Tree Overlay for Rolling Shutter LEDs
+ * Enables PWM1, PWM6, and PWM14 on Radxa Rock 5 (RK3588)
+ */
+
+/ {
+    compatible = "rockchip,rk3588";
+
+    fragment@0 {
+        target = <&pwm1>;
+        __overlay__ {
+            status = "okay";
+            pinctrl-names = "active";
+            pinctrl-0 = <&pwm1m2_pins>; /* Pin 24 */
+        };
+    };
+
+    fragment@1 {
+        target = <&pwm6>;
+        __overlay__ {
+            status = "okay";
+            pinctrl-names = "active";
+            pinctrl-0 = <&pwm6m0_pins>; /* Pin 27 */
+        };
+    };
+
+    fragment@2 {
+        target = <&pwm14>;
+        __overlay__ {
+            status = "okay";
+            pinctrl-names = "active";
+            pinctrl-0 = <&pwm14m2_pins>; /* Pin 5 */
+        };
+    };
+    
+    /* * This virtual node helps us verify the PWMs are loaded 
+     * and provides a clean place to reference them if we 
+     * switch to a Platform Driver later.
+     */
+    fragment@3 {
+        target-path = "/";
+        __overlay__ {
+            rs_leds: rs-leds {
+                compatible = "rs,led-control";
+                pwms = <&pwm14 0 20000 0>,  /* Vein (PWM14) */
+                       <&pwm6 0 20000 0>,   /* Red (PWM6) */
+                       <&pwm1 0 20000 0>;   /* IR (PWM1) */
+                pwm-names = "pwm_vein", "pwm_red", "pwm_ir";
+                status = "okay";
+            };
+        };
+    };
+};
