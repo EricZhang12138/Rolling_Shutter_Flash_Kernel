@@ -47,21 +47,6 @@
 ### Step 1: Install the Device Tree Overlay
 You must perform this step once to enable the PWM pins.
 
-1.  **Compile the Overlay:**
-    ```bash
-    dtc -I dts -O dtb -o rs-pwm-overlay.dtbo rs-pwm-overlay.dts
-    ```
-
-2.  **Install (Method A - Temporary/Testing):**
-    ```bash
-    sudo mkdir -p /sys/kernel/config/device-tree/overlays/rs_pwm
-    sudo cp rs-pwm-overlay.dtbo /sys/kernel/config/device-tree/overlays/rs_pwm/dtbo
-    ```
-
-3.  **Install (Method B - Permanent):**
-    * Copy `rs-pwm-overlay.dtbo` to `/boot/dtb/overlay/` (or your distro's overlay folder).
-    * Add `rs-pwm-overlay` to the `overlays=` line in `/boot/uEnv.txt`.
-    * **Reboot.**
 
 ### Step 2: Build the Drivers
 Run the makefile to compile the C code into kernel modules (`.ko` files).
