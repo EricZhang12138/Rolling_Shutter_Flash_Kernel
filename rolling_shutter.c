@@ -91,18 +91,18 @@ static void set_mux_gpios(enum direction dir, int is_720nm) {
     // Set Color Select (Pin 40): 1 = 720nm, 0 = 850nm 
     gpio_set_value(GPIO_720_850_SEL, is_720nm);
 
-    // Reset all banks to 0 first (Active High assumption)
-    gpio_set_value(GPIO_BANK_N, 0);
-    gpio_set_value(GPIO_BANK_E, 0);
-    gpio_set_value(GPIO_BANK_S, 0);
-    gpio_set_value(GPIO_BANK_W, 0);
+    // Reset all banks to 0 first (Active low assumption)
+    gpio_set_value(GPIO_BANK_N, 1);
+    gpio_set_value(GPIO_BANK_E, 1);
+    gpio_set_value(GPIO_BANK_S, 1);
+    gpio_set_value(GPIO_BANK_W, 1);
 
     // Activate specific bank
     switch(dir) {
-        case DIR_N: gpio_set_value(GPIO_BANK_N, 1); break;
-        case DIR_E: gpio_set_value(GPIO_BANK_E, 1); break;
-        case DIR_S: gpio_set_value(GPIO_BANK_S, 1); break;
-        case DIR_W: gpio_set_value(GPIO_BANK_W, 1); break;
+        case DIR_N: gpio_set_value(GPIO_BANK_N, 0); break;
+        case DIR_E: gpio_set_value(GPIO_BANK_E, 0); break;
+        case DIR_S: gpio_set_value(GPIO_BANK_S, 0); break;
+        case DIR_W: gpio_set_value(GPIO_BANK_W, 0); break;
         default: break;
     }
 }
@@ -155,10 +155,10 @@ enum hrtimer_restart timer_callback(struct hrtimer *timer){
         pwm_disable(d->pwm_ir);
         
         // Reset GPIOs
-        gpio_set_value(GPIO_BANK_N, 0);
-        gpio_set_value(GPIO_BANK_E, 0);
-        gpio_set_value(GPIO_BANK_S, 0);
-        gpio_set_value(GPIO_BANK_W, 0);
+        gpio_set_value(GPIO_BANK_N, 1);
+        gpio_set_value(GPIO_BANK_E, 1);
+        gpio_set_value(GPIO_BANK_S, 1);
+        gpio_set_value(GPIO_BANK_W, 1);
 
         d->seq_index++;
         if (d->seq_index >= SEQ_LEN) {
@@ -216,7 +216,7 @@ static int rs_probe(struct platform_device *pdev) {
              printk(KERN_ERR "Rolling Shutter: Failed GPIO %d\n", gpios[i]);
              return -EBUSY;
         }
-        gpio_direction_output(gpios[i], 0);
+        gpio_direction_output(gpios[i], 1);
     }
     
     // Request XVS Input
